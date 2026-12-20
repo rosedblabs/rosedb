@@ -1,11 +1,14 @@
 package rosedb
 
 import (
+	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/rosedblabs/rosedb/v2/utils"
+	"github.com/rosedblabs/wal"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -513,4 +516,211 @@ func TestBatch_Commit_SyncOption(t *testing.T) {
 			assert.Equal(t, []byte("val-2"), valB2)
 		})
 	}
+}
+
+func TestBatch_DoubleCommit(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	assert.NoError(t, err)
+	defer destroyDB(db)
+
+	batch := db.NewBatch(DefaultBatchOptions)
+	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
+	assert.NoError(t, err)
+	val1, err := batch.Get(utils.GetTestKey(12))
+	assert.NoError(t, err)
+	assert.NotNil(t, val1)
+
+	err = batch.Commit()
+	assert.NoError(t, err)
+
+	err = batch.Commit()
+	assert.ErrorIs(t, err, ErrBatchCommitted)
+}
+
+func TestBatch_CommitAndRollback(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	assert.NoError(t, err)
+	defer destroyDB(db)
+
+	batch := db.NewBatch(DefaultBatchOptions)
+	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
+	assert.NoError(t, err)
+	val1, err := batch.Get(utils.GetTestKey(12))
+	assert.NoError(t, err)
+	assert.NotNil(t, val1)
+
+	err = batch.Commit()
+	assert.NoError(t, err)
+	err = batch.Rollback()
+	assert.ErrorIs(t, err, ErrBatchCommitted)
+}
+
+func TestBatch_CommitWithErrorAndCommit(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	assert.NoError(t, err)
+	defer destroyDB(db)
+
+	batch := db.NewBatch(DefaultBatchOptions)
+	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
+	assert.NoError(t, err)
+	val1, err := batch.Get(utils.GetTestKey(12))
+	assert.NoError(t, err)
+	assert.NotNil(t, val1)
+
+	err = batch.db.dataFiles.Close()
+	assert.NoError(t, err)
+
+	err = batch.Commit()
+	assert.ErrorIs(t, err, wal.ErrClosed)
+	err = batch.Commit()
+	assert.ErrorIs(t, err, wal.ErrClosed)
+}
+
+func TestBatch_CommitWithErrorAndRollback(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	assert.NoError(t, err)
+	defer destroyDB(db)
+
+	batch := db.NewBatch(DefaultBatchOptions)
+	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
+	assert.NoError(t, err)
+	val1, err := batch.Get(utils.GetTestKey(12))
+	assert.NoError(t, err)
+	assert.NotNil(t, val1)
+
+	err = batch.db.dataFiles.Close()
+	assert.NoError(t, err)
+
+	err = batch.Commit()
+	assert.ErrorIs(t, err, wal.ErrClosed)
+	err = batch.Rollback()
+	assert.NoError(t, err)
+}
+
+func TestBatch_RollbackAndCommit(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	assert.NoError(t, err)
+	defer destroyDB(db)
+
+	batch := db.NewBatch(DefaultBatchOptions)
+	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
+	assert.NoError(t, err)
+	val1, err := batch.Get(utils.GetTestKey(12))
+	assert.NoError(t, err)
+	assert.NotNil(t, val1)
+
+	err = batch.Rollback()
+	assert.NoError(t, err)
+
+	err = batch.Commit()
+	assert.NoError(t, err)
+}
+
+func TestBatch_DoubleRollback(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	assert.NoError(t, err)
+	defer destroyDB(db)
+
+	batch := db.NewBatch(DefaultBatchOptions)
+	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
+	assert.NoError(t, err)
+	val1, err := batch.Get(utils.GetTestKey(12))
+	assert.NoError(t, err)
+	assert.NotNil(t, val1)
+
+	err = batch.Rollback()
+	assert.NoError(t, err)
+
+	err = batch.Rollback()
+	assert.ErrorIs(t, err, ErrBatchRollbacked)
+}
+
+func TestBatch_MultipleCommitConcurrently(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	assert.NoError(t, err)
+	defer destroyDB(db)
+
+	batch := db.NewBatch(DefaultBatchOptions)
+	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
+	assert.NoError(t, err)
+	val1, err := batch.Get(utils.GetTestKey(12))
+	assert.NoError(t, err)
+	assert.NotNil(t, val1)
+
+	wg := sync.WaitGroup{}
+	wg.Add(10)
+	errCh := make(chan error, 10)
+	for i := 0; i < 10; i++ {
+		go func() {
+			defer wg.Done()
+			errCh <- batch.Commit()
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+	errs := make([]error, 0, 10)
+	for err = range errCh {
+		errs = append(errs, err)
+	}
+	nilErrCount := 0
+	errBatchCommittedCount := 0
+	for _, err = range errs {
+		if err == nil {
+			nilErrCount++
+		} else if errors.Is(err, ErrBatchCommitted) {
+			errBatchCommittedCount++
+		}
+	}
+	assert.Equal(t, 1, nilErrCount)
+	assert.Equal(t, 9, errBatchCommittedCount)
+}
+
+func TestBatch_MultipleRollbackConcurrently(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	assert.NoError(t, err)
+	defer destroyDB(db)
+
+	batch := db.NewBatch(DefaultBatchOptions)
+	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
+	assert.NoError(t, err)
+	val1, err := batch.Get(utils.GetTestKey(12))
+	assert.NoError(t, err)
+	assert.NotNil(t, val1)
+
+	wg := sync.WaitGroup{}
+	wg.Add(10)
+	errCh := make(chan error, 10)
+	for i := 0; i < 10; i++ {
+		go func() {
+			defer wg.Done()
+			errCh <- batch.Rollback()
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+	errs := make([]error, 0, 10)
+	for err = range errCh {
+		errs = append(errs, err)
+	}
+	nilErrCount := 0
+	errBatchRollbackedCount := 0
+	for _, err = range errs {
+		if err == nil {
+			nilErrCount++
+		} else if errors.Is(err, ErrBatchRollbacked) {
+			errBatchRollbackedCount++
+		}
+	}
+	assert.Equal(t, 1, nilErrCount)
+	assert.Equal(t, 9, errBatchRollbackedCount)
 }
