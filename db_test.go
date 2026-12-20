@@ -848,10 +848,11 @@ func TestDB_DeleteExpiredKeys_LongExpireTimesWithEnoughWaitTime(t *testing.T) {
 
 	val, err := db.Get(utils.GetTestKey(0))
 	require.NoError(t, err)
+	assert.NotNil(t, val)
 
 	val, err = db.Get(utils.GetTestKey(10_000))
 	require.Error(t, err)
-	require.Nil(t, val)
+	assert.Nil(t, val)
 }
 
 func TestDB_DeleteExpiredKeysMultipleTimes_LongExpireTimesWithEnoughWaitTime(t *testing.T) {
@@ -881,6 +882,7 @@ func TestDB_DeleteExpiredKeysMultipleTimes_LongExpireTimesWithEnoughWaitTime(t *
 
 	val, err := db.Get(utils.GetTestKey(0))
 	require.NoError(t, err)
+	assert.NotNil(t, val)
 
 	val, err = db.Get(utils.GetTestKey(10_000))
 	require.Error(t, err)
