@@ -466,6 +466,8 @@ func (b *Batch) Persist(key []byte) error {
 // then write a record to indicate the end of the batch to guarantee atomicity.
 // Finally, it will write the index.
 func (b *Batch) Commit() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	defer b.unlock()
 	if b.db.closed {
 		return ErrDBClosed
@@ -474,9 +476,6 @@ func (b *Batch) Commit() error {
 	if b.options.ReadOnly || len(b.pendingWrites) == 0 {
 		return nil
 	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
 
 	// check if committed or rollbacked
 	if b.committed {

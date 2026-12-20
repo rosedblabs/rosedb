@@ -787,3 +787,79 @@ func TestBatch_DeferRollback_DoesNotReleaseOtherLock(t *testing.T) {
 		require.NotNil(t, val)
 	}
 }
+
+func TestBatch_ReadOnly_DeferRollback_DoesNotReleaseOtherRLock(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	require.NoError(t, err)
+	defer destroyDB(db)
+
+	key := utils.GetTestKey(1)
+	val := utils.RandomValue(128)
+	err = db.Put(key, val)
+	require.NoError(t, err)
+
+	ro1Committed := make(chan struct{})
+	ro2Locked := make(chan struct{})
+	ro1Rollbacked := make(chan struct{})
+	writerAcquired := make(chan struct{})
+	writerDone := make(chan struct{})
+
+	var ro1Val []byte
+	var ro1GetErr, ro1CommitErr, ro1RollbackErr error
+	go func() {
+		roBatch1 := db.NewBatch(BatchOptions{ReadOnly: true})
+		defer func() {
+			ro1RollbackErr = roBatch1.Rollback()
+			close(ro1Rollbacked)
+		}()
+
+		ro1Val, ro1GetErr = roBatch1.Get(key)
+		ro1CommitErr = roBatch1.Commit()
+		close(ro1Committed)
+
+		// Hold off deferred Rollback until roBatch2 also holds RLock.
+		<-ro2Locked
+	}()
+
+	<-ro1Committed
+	roBatch2 := db.NewBatch(BatchOptions{ReadOnly: true})
+	close(ro2Locked)
+
+	<-ro1Rollbacked
+	require.NoError(t, ro1GetErr)
+	require.Equal(t, val, ro1Val)
+	require.NoError(t, ro1CommitErr)
+	require.NoError(t, ro1RollbackErr)
+
+	// Writer must stay blocked while roBatch2 still holds RLock; roBatch1's
+	// deferred Rollback must not call RUnlock a second time.
+	var writerPutErr, writerCommitErr error
+	go func() {
+		wBatch := db.NewBatch(DefaultBatchOptions)
+		close(writerAcquired)
+		writerPutErr = wBatch.Put(utils.GetTestKey(2), utils.RandomValue(128))
+		writerCommitErr = wBatch.Commit()
+		close(writerDone)
+	}()
+
+	select {
+	case <-writerAcquired:
+		t.Error("writer acquired write lock while roBatch2 still held read lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	ro2Val, err := roBatch2.Get(key)
+	require.NoError(t, err)
+	require.Equal(t, val, ro2Val)
+	require.NoError(t, roBatch2.Commit())
+	require.NoError(t, roBatch2.Rollback())
+
+	<-writerDone
+	require.NoError(t, writerPutErr)
+	require.NoError(t, writerCommitErr)
+
+	got, err := db.Get(utils.GetTestKey(2))
+	require.NoError(t, err)
+	require.NotNil(t, got)
+}
