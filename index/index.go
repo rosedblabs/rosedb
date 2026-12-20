@@ -43,7 +43,7 @@ type Indexer interface {
 	// invoking handleFn. Stops if handleFn returns false.
 	DescendLessOrEqual(key []byte, handleFn func(key []byte, position *wal.ChunkPosition) (bool, error))
 
-	// IndexIterator returns an index iterator.
+	// Iterator returns an index iterator.
 	Iterator(reverse bool) IndexIterator
 }
 

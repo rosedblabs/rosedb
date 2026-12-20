@@ -789,6 +789,132 @@ func TestDB_Multi_DeleteExpiredKeys(t *testing.T) {
 	}
 }
 
+func TestDB_DeleteExpiredKeys_LongExpireTimesWithShortWaitTime(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	require.NoError(t, err)
+	defer destroyDB(db)
+
+	// firstly, put key-value pairs with long TTL
+	for i := 0; i < 10_000; i++ {
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), time.Minute)
+		require.NoError(t, err)
+	}
+
+	for i := 10_000; i <= 100_000; i++ {
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), 3*time.Second)
+		require.NoError(t, err)
+	}
+
+	time.Sleep(500 * time.Millisecond)
+
+	err = db.DeleteExpiredKeys(2 * time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, 100_001, db.Stat().KeysNum)
+
+	val, err := db.Get(utils.GetTestKey(0))
+	require.NoError(t, err)
+	assert.NotNil(t, val)
+
+	val, err = db.Get(utils.GetTestKey(10_000))
+	require.NoError(t, err)
+	assert.NotNil(t, val)
+}
+
+func TestDB_DeleteExpiredKeys_LongExpireTimesWithEnoughWaitTime(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	require.NoError(t, err)
+	defer destroyDB(db)
+
+	// firstly, put key-value pairs with long TTL
+	for i := 0; i < 10_000; i++ {
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), time.Minute)
+		require.NoError(t, err)
+	}
+
+	// put key-value pairs with short TTL
+	for i := 10_000; i < 100_000; i++ {
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), time.Second)
+		require.NoError(t, err)
+	}
+
+	// wait enough time to ensure 1-second keys are expired
+	time.Sleep(2 * time.Second)
+
+	err = db.DeleteExpiredKeys(2 * time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, 10_000, db.Stat().KeysNum)
+
+	val, err := db.Get(utils.GetTestKey(0))
+	require.NoError(t, err)
+	assert.NotNil(t, val)
+
+	val, err = db.Get(utils.GetTestKey(10_000))
+	require.Error(t, err)
+	assert.Nil(t, val)
+}
+
+func TestDB_DeleteExpiredKeysMultipleTimes_LongExpireTimesWithEnoughWaitTime(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	require.NoError(t, err)
+	defer destroyDB(db)
+
+	// firstly, put key-value pairs with long TTL
+	for i := 0; i < 10_000; i++ {
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), time.Minute)
+		require.NoError(t, err)
+	}
+
+	// put key-value pairs with short TTL
+	for i := 10_000; i < 100_000; i++ {
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), time.Second)
+		require.NoError(t, err)
+	}
+
+	// wait enough time to ensure 1-second keys are expired
+	time.Sleep(2 * time.Second)
+
+	err = db.DeleteExpiredKeys(2 * time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, 10_000, db.Stat().KeysNum)
+
+	val, err := db.Get(utils.GetTestKey(0))
+	require.NoError(t, err)
+	assert.NotNil(t, val)
+
+	val, err = db.Get(utils.GetTestKey(10_000))
+	require.Error(t, err)
+	require.Nil(t, val)
+
+	// start over again to push new key-value pairs
+	for i := 100_000; i < 200_000; i++ {
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), time.Minute)
+		require.NoError(t, err)
+	}
+
+	for i := 200_000; i < 300_000; i++ {
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), time.Second)
+		require.NoError(t, err)
+	}
+
+	// wait enough time to ensure 1-second keys are expired
+	time.Sleep(2 * time.Second)
+
+	err = db.DeleteExpiredKeys(3 * time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, 110_000, db.Stat().KeysNum)
+
+	val, err = db.Get(utils.GetTestKey(100_000))
+	require.NoError(t, err)
+	assert.NotNil(t, val)
+
+	val, err = db.Get(utils.GetTestKey(200_000))
+	require.Error(t, err)
+	assert.Nil(t, val)
+}
+
 func TestDB_Persist(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)

@@ -786,6 +786,14 @@ func (db *DB) DeleteExpiredKeys(timeout time.Duration) error {
 				}
 				db.expiredCursorKey = record.Key
 			}
+
+			// We reached the end of the index, and we can terminate the lookup(goroutine).
+			// In that way, we avoid to run the loop and keep the DB lock forever.
+			if len(positions) == 1 {
+				db.expiredCursorKey = nil
+				errCh <- nil
+				return
+			}
 		}
 	}()
 
