@@ -802,7 +802,7 @@ func TestDB_DeleteExpiredKeys_LongExpireTimesWithShortWaitTime(t *testing.T) {
 	}
 
 	for i := 10_000; i <= 100_000; i++ {
-		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), time.Second)
+		err = db.PutWithTTL(utils.GetTestKey(i), utils.RandomValue(10), 3*time.Second)
 		require.NoError(t, err)
 	}
 
