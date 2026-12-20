@@ -536,7 +536,7 @@ func TestBatch_DoubleCommit(t *testing.T) {
 	require.NoError(t, err)
 
 	err = batch.Commit()
-	assert.ErrorIs(t, err, ErrBatchCommitted)
+	require.ErrorIs(t, err, ErrBatchCommitted)
 }
 
 func TestBatch_CommitAndRollback(t *testing.T) {
@@ -555,7 +555,7 @@ func TestBatch_CommitAndRollback(t *testing.T) {
 	err = batch.Commit()
 	require.NoError(t, err)
 	err = batch.Rollback()
-	assert.ErrorIs(t, err, ErrBatchCommitted)
+	require.ErrorIs(t, err, ErrBatchCommitted)
 }
 
 func TestBatch_CommitWithErrorAndCommit(t *testing.T) {
@@ -575,9 +575,9 @@ func TestBatch_CommitWithErrorAndCommit(t *testing.T) {
 	require.NoError(t, err)
 
 	err = batch.Commit()
-	assert.ErrorIs(t, err, wal.ErrClosed)
+	require.ErrorIs(t, err, wal.ErrClosed)
 	err = batch.Commit()
-	assert.ErrorIs(t, err, wal.ErrClosed)
+	require.ErrorIs(t, err, wal.ErrClosed)
 }
 
 func TestBatch_CommitWithErrorAndRollback(t *testing.T) {
@@ -597,7 +597,7 @@ func TestBatch_CommitWithErrorAndRollback(t *testing.T) {
 	require.NoError(t, err)
 
 	err = batch.Commit()
-	assert.ErrorIs(t, err, wal.ErrClosed)
+	require.ErrorIs(t, err, wal.ErrClosed)
 	err = batch.Rollback()
 	require.NoError(t, err)
 }
@@ -639,7 +639,7 @@ func TestBatch_DoubleRollback(t *testing.T) {
 	require.NoError(t, err)
 
 	err = batch.Rollback()
-	assert.ErrorIs(t, err, ErrBatchRollbacked)
+	require.ErrorIs(t, err, ErrBatchRollbacked)
 }
 
 func TestBatch_MultipleCommitConcurrently(t *testing.T) {
