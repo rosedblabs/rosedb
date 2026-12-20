@@ -725,3 +725,65 @@ func TestBatch_MultipleRollbackConcurrently(t *testing.T) {
 	assert.Equal(t, 1, nilErrCount)
 	assert.Equal(t, 9, errBatchRollbackedCount)
 }
+
+func TestBatch_DeferRollback_DoesNotReleaseOtherLock(t *testing.T) {
+	options := DefaultOptions
+	db, err := Open(options)
+	require.NoError(t, err)
+	defer destroyDB(db)
+
+	g1Committed := make(chan struct{})
+	g2Locked := make(chan struct{})
+	g1Rollbacked := make(chan struct{})
+	g3Acquired := make(chan struct{})
+	g3Done := make(chan struct{})
+
+	var g1PutErr, g1CommitErr, g1RollbackErr error
+
+	go func() {
+		batch1 := db.NewBatch(DefaultBatchOptions)
+		defer func() {
+			g1RollbackErr = batch1.Rollback()
+			close(g1Rollbacked)
+		}()
+		g1PutErr = batch1.Put(utils.GetTestKey(1), utils.RandomValue(128))
+		g1CommitErr = batch1.Commit()
+		close(g1Committed)
+		// Hold off deferred Rollback until G2 acquires the write lock.
+		<-g2Locked
+	}()
+	<-g1Committed
+	batch2 := db.NewBatch(DefaultBatchOptions)
+	close(g2Locked)
+	<-g1Rollbacked
+	require.NoError(t, g1PutErr)
+	require.NoError(t, g1CommitErr)
+	require.ErrorIs(t, g1RollbackErr, ErrBatchCommitted)
+	// G3 must stay blocked while batch2 holds the write lock; G1's deferred
+	// Rollback must not release G2's lock.
+	var g3PutErr, g3CommitErr error
+	go func() {
+		batch3 := db.NewBatch(DefaultBatchOptions)
+		close(g3Acquired)
+		g3PutErr = batch3.Put(utils.GetTestKey(3), utils.RandomValue(128))
+		g3CommitErr = batch3.Commit()
+		close(g3Done)
+	}()
+	select {
+	case <-g3Acquired:
+		t.Error("goroutine 3 acquired write lock while goroutine 2 still held it")
+	case <-time.After(50 * time.Millisecond):
+	}
+	err = batch2.Put(utils.GetTestKey(2), utils.RandomValue(128))
+	require.NoError(t, err)
+	err = batch2.Commit()
+	require.NoError(t, err)
+	<-g3Done
+	require.NoError(t, g3PutErr)
+	require.NoError(t, g3CommitErr)
+	for i := 1; i <= 3; i++ {
+		val, err := db.Get(utils.GetTestKey(i))
+		require.NoError(t, err)
+		require.NotNil(t, val)
+	}
+}
