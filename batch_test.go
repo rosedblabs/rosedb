@@ -10,6 +10,7 @@ import (
 	"github.com/rosedblabs/rosedb/v2/utils"
 	"github.com/rosedblabs/wal"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func destroyDB(db *DB) {
@@ -521,18 +522,18 @@ func TestBatch_Commit_SyncOption(t *testing.T) {
 func TestBatch_DoubleCommit(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer destroyDB(db)
 
 	batch := db.NewBatch(DefaultBatchOptions)
 	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	val1, err := batch.Get(utils.GetTestKey(12))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, val1)
 
 	err = batch.Commit()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	err = batch.Commit()
 	assert.ErrorIs(t, err, ErrBatchCommitted)
@@ -541,18 +542,18 @@ func TestBatch_DoubleCommit(t *testing.T) {
 func TestBatch_CommitAndRollback(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer destroyDB(db)
 
 	batch := db.NewBatch(DefaultBatchOptions)
 	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	val1, err := batch.Get(utils.GetTestKey(12))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, val1)
 
 	err = batch.Commit()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	err = batch.Rollback()
 	assert.ErrorIs(t, err, ErrBatchCommitted)
 }
@@ -560,18 +561,18 @@ func TestBatch_CommitAndRollback(t *testing.T) {
 func TestBatch_CommitWithErrorAndCommit(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer destroyDB(db)
 
 	batch := db.NewBatch(DefaultBatchOptions)
 	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	val1, err := batch.Get(utils.GetTestKey(12))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, val1)
 
 	err = batch.db.dataFiles.Close()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	err = batch.Commit()
 	assert.ErrorIs(t, err, wal.ErrClosed)
@@ -582,60 +583,60 @@ func TestBatch_CommitWithErrorAndCommit(t *testing.T) {
 func TestBatch_CommitWithErrorAndRollback(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer destroyDB(db)
 
 	batch := db.NewBatch(DefaultBatchOptions)
 	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	val1, err := batch.Get(utils.GetTestKey(12))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, val1)
 
 	err = batch.db.dataFiles.Close()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	err = batch.Commit()
 	assert.ErrorIs(t, err, wal.ErrClosed)
 	err = batch.Rollback()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 }
 
 func TestBatch_RollbackAndCommit(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer destroyDB(db)
 
 	batch := db.NewBatch(DefaultBatchOptions)
 	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	val1, err := batch.Get(utils.GetTestKey(12))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, val1)
 
 	err = batch.Rollback()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	err = batch.Commit()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 }
 
 func TestBatch_DoubleRollback(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer destroyDB(db)
 
 	batch := db.NewBatch(DefaultBatchOptions)
 	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	val1, err := batch.Get(utils.GetTestKey(12))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, val1)
 
 	err = batch.Rollback()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	err = batch.Rollback()
 	assert.ErrorIs(t, err, ErrBatchRollbacked)
@@ -644,14 +645,14 @@ func TestBatch_DoubleRollback(t *testing.T) {
 func TestBatch_MultipleCommitConcurrently(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer destroyDB(db)
 
 	batch := db.NewBatch(DefaultBatchOptions)
 	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	val1, err := batch.Get(utils.GetTestKey(12))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, val1)
 
 	wg := sync.WaitGroup{}
@@ -686,14 +687,14 @@ func TestBatch_MultipleCommitConcurrently(t *testing.T) {
 func TestBatch_MultipleRollbackConcurrently(t *testing.T) {
 	options := DefaultOptions
 	db, err := Open(options)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer destroyDB(db)
 
 	batch := db.NewBatch(DefaultBatchOptions)
 	err = batch.Put(utils.GetTestKey(12), utils.RandomValue(128))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	val1, err := batch.Get(utils.GetTestKey(12))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, val1)
 
 	wg := sync.WaitGroup{}
