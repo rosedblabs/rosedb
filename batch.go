@@ -39,8 +39,10 @@ type Batch struct {
 	pendingWritesMap map[uint64][]int // map record hash key to index, fast lookup to pendingWrites
 	options          BatchOptions
 	mu               sync.RWMutex
-	committed        bool // whether the batch has been committed
-	rollbacked       bool // whether the batch has been rollbacked
+	committed        bool      // whether the batch has been committed
+	rollbacked       bool      // whether the batch has been rollbacked
+	lockOnce         sync.Once // ensure locking happens only once
+	unlockOnce       sync.Once // ensure unlocking happens only once
 	batchId          *snowflake.Node
 	buffers          []*bytebufferpool.ByteBuffer
 }
@@ -97,22 +99,28 @@ func (b *Batch) reset() {
 		bytebufferpool.Put(buf)
 	}
 	b.buffers = b.buffers[:0]
+	b.lockOnce = sync.Once{}
+	b.unlockOnce = sync.Once{}
 }
 
 func (b *Batch) lock() {
-	if b.options.ReadOnly {
-		b.db.mu.RLock()
-	} else {
-		b.db.mu.Lock()
-	}
+	b.lockOnce.Do(func() {
+		if b.options.ReadOnly {
+			b.db.mu.RLock()
+		} else {
+			b.db.mu.Lock()
+		}
+	})
 }
 
 func (b *Batch) unlock() {
-	if b.options.ReadOnly {
-		b.db.mu.RUnlock()
-	} else {
-		b.db.mu.Unlock()
-	}
+	b.unlockOnce.Do(func() {
+		if b.options.ReadOnly {
+			b.db.mu.RUnlock()
+		} else {
+			b.db.mu.Unlock()
+		}
+	})
 }
 
 // Put adds a key-value pair to the batch for writing.
@@ -458,6 +466,8 @@ func (b *Batch) Persist(key []byte) error {
 // then write a record to indicate the end of the batch to guarantee atomicity.
 // Finally, it will write the index.
 func (b *Batch) Commit() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	defer b.unlock()
 	if b.db.closed {
 		return ErrDBClosed
@@ -466,9 +476,6 @@ func (b *Batch) Commit() error {
 	if b.options.ReadOnly || len(b.pendingWrites) == 0 {
 		return nil
 	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
 
 	// check if committed or rollbacked
 	if b.committed {
@@ -543,6 +550,8 @@ func (b *Batch) Commit() error {
 // Rollback discards an uncommitted batch instance.
 // the discard operation will clear the buffered data and release the lock.
 func (b *Batch) Rollback() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	defer b.unlock()
 
 	if b.db.closed {
