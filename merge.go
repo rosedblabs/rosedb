@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -152,24 +153,47 @@ func (db *DB) doMerge() error {
 		}
 	}
 
-	// After rewrite all the data, we should add a file to indicate that the merge operation is completed.
-	// So when we restart the database, we can know that the merge is completed if the file exists,
-	// otherwise, we will delete the merge directory and redo the merge operation again.
+	// Rotation syncs older segments. Persist the last segment, the hint file
+	// and their directory entries before publishing the completion marker.
+	if err := mergeDB.dataFiles.Sync(); err != nil {
+		return err
+	}
+	if err := mergeDB.hintFile.Sync(); err != nil {
+		return err
+	}
+	if err := syncDir(mergeDB.options.DirPath); err != nil {
+		return err
+	}
+
+	// Recovery must never see an empty or partially written marker.
 	mergeFinFile, err := mergeDB.openMergeFinishedFile()
 	if err != nil {
 		return err
 	}
-	_, err = mergeFinFile.Write(encodeMergeFinRecord(prevActiveSegId))
-	if err != nil {
+	if _, err := mergeFinFile.Write(encodeMergeFinRecord(prevActiveSegId)); err != nil {
+		_ = mergeFinFile.Close()
 		return err
 	}
-	// close the merge finished file
 	if err := mergeFinFile.Close(); err != nil {
 		return err
 	}
+	if err := mergeFinFile.RenameFileExt(mergeFinNameSuffix); err != nil {
+		return err
+	}
+	return syncDir(mergeDB.options.DirPath)
+}
 
-	// all done successfully, return nil
-	return nil
+func syncDir(path string) error {
+	// Windows does not support syncing a directory handle with os.File.Sync.
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.Sync()
 }
 
 func (db *DB) openMergeDB() (*DB, error) {
@@ -214,8 +238,8 @@ func (db *DB) openMergeFinishedFile() (*wal.WAL, error) {
 	return wal.Open(wal.Options{
 		DirPath:        db.options.DirPath,
 		SegmentSize:    GB,
-		SegmentFileExt: mergeFinNameSuffix,
-		Sync:           false,
+		SegmentFileExt: mergeFinNameSuffix + ".tmp",
+		Sync:           true,
 		BytesPerSync:   0,
 	})
 }
@@ -265,6 +289,10 @@ func loadMergeFiles(dirPath string) error {
 	if err != nil {
 		return err
 	}
+	// An unfinished merge must not overwrite the last valid hint file.
+	if mergeFinSegmentId == 0 {
+		return nil
+	}
 	// now we get the merge finished segment id, so all the segment id less than the merge finished segment id
 	// should be moved to the original data directory, and the original data files should be deleted.
 	for fileId := uint32(1); fileId <= mergeFinSegmentId; fileId++ {
@@ -294,7 +322,7 @@ func loadMergeFiles(dirPath string) error {
 	copyFile(mergeFinNameSuffix, 1, true)
 	copyFile(hintFileNameSuffix, 1, true)
 
-	return nil
+	return syncDir(dirPath)
 }
 
 func getMergeFinSegmentId(mergePath string) (wal.SegmentID, error) {

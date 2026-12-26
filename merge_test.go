@@ -3,6 +3,7 @@ package rosedb
 import (
 	"math/rand"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -232,6 +233,34 @@ func TestDB_Multi_Open_Merge(t *testing.T) {
 		assert.Equal(t, value, v)
 	}
 	assert.Equal(t, len(kvs), db.index.Size())
+}
+
+func TestDB_Merge_UnfinishedMarker(t *testing.T) {
+	options := DefaultOptions
+	options.DirPath = filepath.Join(t.TempDir(), "db")
+	db, err := Open(options)
+	require.NoError(t, err)
+
+	// The first merge leaves a valid hint file that must survive the next one.
+	key, value := []byte("key"), []byte("value")
+	require.NoError(t, db.Put(key, value))
+	require.NoError(t, db.Merge(true))
+
+	// Stop the next merge after opening the marker but before writing it.
+	mergeDB, err := db.openMergeDB()
+	require.NoError(t, err)
+	marker, err := mergeDB.openMergeFinishedFile()
+	require.NoError(t, err)
+	require.NoError(t, marker.Close())
+	require.NoError(t, mergeDB.Close())
+	require.NoError(t, db.Close())
+
+	reopened, err := Open(options)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, reopened.Close()) }()
+	got, err := reopened.Get(key)
+	require.NoError(t, err)
+	require.Equal(t, value, got)
 }
 
 func TestDB_Merge_ReopenAfterDone(t *testing.T) {
