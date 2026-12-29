@@ -514,3 +514,70 @@ func TestBatch_Commit_SyncOption(t *testing.T) {
 		})
 	}
 }
+
+func TestBatch_KeyReuse(t *testing.T) {
+	for _, op := range []string{"Put", "PutWithTTL", "BatchPut", "BatchTTL", "Update", "UpdateTTL", "Delete"} {
+		t.Run(op, func(t *testing.T) {
+			options := DefaultOptions
+			options.DirPath = t.TempDir()
+			db, err := Open(options)
+			if !assert.NoError(t, err) {
+				return
+			}
+			key := []byte("a")
+			first, second := []byte("first"), []byte("second")
+			wantA, wantB := first, second
+			switch op {
+			case "Put", "PutWithTTL":
+				if op == "Put" {
+					assert.NoError(t, db.Put(key, first))
+				} else {
+					assert.NoError(t, db.PutWithTTL(key, first, time.Hour))
+				}
+				key[0] = 'b'
+				wantB = nil
+			case "Delete":
+				assert.NoError(t, db.Put([]byte("a"), first))
+				assert.NoError(t, db.Put([]byte("b"), second))
+				batch := db.NewBatch(DefaultBatchOptions)
+				assert.NoError(t, batch.Delete(key))
+				key[0] = 'b'
+				assert.NoError(t, batch.Commit())
+				wantA = nil
+			default:
+				batch := db.NewBatch(DefaultBatchOptions)
+				if op == "Update" || op == "UpdateTTL" {
+					assert.NoError(t, batch.Put([]byte("a"), []byte("old")))
+				}
+				if op == "BatchTTL" || op == "UpdateTTL" {
+					assert.NoError(t, batch.PutWithTTL(key, first, time.Hour))
+				} else {
+					assert.NoError(t, batch.Put(key, first))
+				}
+				key[0] = 'b'
+				assert.NoError(t, batch.Put(key, second))
+				assert.NoError(t, batch.Commit())
+			}
+
+			check := func(stage, k string, want []byte) {
+				got, err := db.Get([]byte(k))
+				if want == nil {
+					assert.ErrorIs(t, err, ErrKeyNotFound, "%s key %q", stage, k)
+				} else {
+					assert.NoError(t, err, "%s key %q", stage, k)
+				}
+				assert.Equal(t, want, got, "%s key %q", stage, k)
+			}
+			check("live", "a", wantA)
+			check("live", "b", wantB)
+			assert.NoError(t, db.Close())
+			db, err = Open(options)
+			if !assert.NoError(t, err) {
+				return
+			}
+			defer db.Close()
+			check("reopened", "a", wantA)
+			check("reopened", "b", wantB)
+		})
+	}
+}
