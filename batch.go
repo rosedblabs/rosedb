@@ -134,10 +134,11 @@ func (b *Batch) Put(key, value []byte) error {
 		// if the key does not exist in pendingWrites, write a new record
 		// the record will be put back to the pool when the batch is committed or rollbacked
 		record = b.db.recordPool.Get().(*LogRecord)
+		record.Key = bytes.Clone(key)
 		b.appendPendingWrites(key, record)
 	}
 
-	record.Key, record.Value = key, value
+	record.Value = value
 	record.Type, record.Expire = LogRecordNormal, 0
 	b.mu.Unlock()
 
@@ -163,10 +164,11 @@ func (b *Batch) PutWithTTL(key, value []byte, ttl time.Duration) error {
 		// if the key does not exist in pendingWrites, write a new record
 		// the record will be put back to the pool when the batch is committed or rollbacked
 		record = b.db.recordPool.Get().(*LogRecord)
+		record.Key = bytes.Clone(key)
 		b.appendPendingWrites(key, record)
 	}
 
-	record.Key, record.Value = key, value
+	record.Value = value
 	record.Type, record.Expire = LogRecordNormal, time.Now().Add(ttl).UnixNano()
 	b.mu.Unlock()
 
@@ -242,7 +244,7 @@ func (b *Batch) Delete(key []byte) error {
 	}
 	if !exist {
 		record = &LogRecord{
-			Key:  key,
+			Key:  bytes.Clone(key),
 			Type: LogRecordDeleted,
 		}
 		b.appendPendingWrites(key, record)
